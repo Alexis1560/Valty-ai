@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Preparar Valty AI
+Exec=valty-setup
+OnlyShowIn=GNOME;
+NoDisplay=true

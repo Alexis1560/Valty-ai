@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""valty-update --check | --install   (lo usan Valty y VALT STORE)"""
+import hashlib, json, subprocess, sys, tempfile, urllib.request
+from pathlib import Path
+
+REPO = "Alexis1560/Valty-ai"
+
+def version(t):
+    return tuple(int(x) for x in t.lstrip("v").split("."))
+
+with urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=15) as r:
+    rel = json.load(r)
+actual = Path("/usr/lib/valty-ai/VERSION").read_text().strip()
+nueva = rel["tag_name"].lstrip("v")
+hay = version(nueva) > version(actual)
+
+if sys.argv[1:] != ["--install"]:
+    print(json.dumps({"actual": actual, "nueva": nueva, "hay": hay}))
+elif hay:
+    urls = {a["name"]: a["browser_download_url"] for a in rel["assets"]}
+    nombre = next(n for n in urls if n.endswith(".pkg.tar.zst"))
+    with tempfile.TemporaryDirectory() as d:
+        paquete = Path(d, nombre)
+        urllib.request.urlretrieve(urls[nombre], paquete)
+        with urllib.request.urlopen(urls[nombre + ".sha256"]) as r:
+            suma = r.read().decode().split()[0]
+        if hashlib.sha256(paquete.read_bytes()).hexdigest() != suma:
+            sys.exit("Descarga dañada")
+        sys.exit(subprocess.call(["pkexec", "pacman", "-U", "--noconfirm", str(paquete)]))
