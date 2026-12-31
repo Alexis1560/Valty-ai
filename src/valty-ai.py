@@ -24,7 +24,7 @@ class Valty(Gtk.Window):
         self.linea.connect("draw", self.dibujar)
         caja.add(self.linea)
         caja.add(Gtk.Image.new_from_file(ICONO))
-        self.entrada = Gtk.Entry(placeholder_text="Pregunta o escribe: abre firefox")
+        self.entrada = Gtk.Entry(placeholder_text="Escribe: abre firefox, clima, pon música…")
         self.entrada.connect("activate", self.enviar)
         caja.add(self.entrada)
         self.texto = Gtk.Label(wrap=True, selectable=True, xalign=0, max_width_chars=50)
@@ -59,7 +59,7 @@ class Valty(Gtk.Window):
         consulta = self.entrada.get_text().strip()
         if not consulta or self.proc:
             return
-        self.texto.set_text("Pensando… La primera vez descargo el modelo y puede tardar.")
+        self.texto.set_text("Un momento…")
         self.timer = GLib.timeout_add(30, self.tic)
         self.proc = subprocess.Popen(["python3", BACKEND, consulta], text=True,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)

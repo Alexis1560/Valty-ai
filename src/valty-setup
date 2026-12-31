@@ -3,5 +3,4 @@
 marca="$HOME/.config/valty-ai/listo"
 [ -f "$marca" ] && exit 0
 gnome-extensions enable valty-dock-button@valtos.local || exit 1
-python3 /usr/lib/valty-ai/valty-assistant.py --preparar || exit 1
 mkdir -p "${marca%/*}" && touch "$marca"

@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""Backend de Valty AI. Uso: valty-assistant.py "tu pregunta" """
-import configparser, json, os, signal, subprocess, sys, time, urllib.error, urllib.request
+"""Valty: comandos sencillos, sin modelo de IA. Uso: valty-assistant.py "clima en Comitán" """
+import configparser, datetime, os, re, subprocess, sys, urllib.parse, urllib.request
 from pathlib import Path
 
-CONF = Path("/etc/valty-ai.conf")
-MODELO = os.environ.get("VALTY_MODEL") or (CONF.read_text().strip() if CONF.exists() else "") or "qwen3.5:4b"
-URL = "http://127.0.0.1:11434"
-BASE = next((d for d in (Path.home() / "VALT-APPS", Path.home() / "VALT-apps") if d.is_dir()), Path.home() / "VALT-APPS")
-os.environ["OLLAMA_MODELS"] = str(BASE / "valty-ai" / "modelos")
-SISTEMA = ("Eres Valty, el asistente de VALT OS. Responde en español, breve y claro. "
-           "Si no sabes algo, dilo. No inventes comandos ni datos.")
+AYUDA = ("Puedo hacer esto:\n• abre firefox\n• busca tarea\n• clima en Comitán\n"
+         "• pon Soda Stereo (en spotify)\n• crea documento lista\n• hora")
 
 
-def abrir_app(texto):
-    palabras = texto.strip().split(maxsplit=1)
-    if len(palabras) < 2 or palabras[0].lower() not in ("abre", "abrir"):
-        return None
-    buscado = palabras[1].lower()
-    for carpeta in (Path.home() / ".local/share/applications", Path("/usr/share/applications")):
-        for ruta in sorted(carpeta.glob("*.desktop")):
+def lanzar(*orden):
+    subprocess.Popen(orden, start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def carpeta(nombre):
+    r = subprocess.run(["xdg-user-dir", nombre], capture_output=True, text=True)
+    return Path(r.stdout.strip() or Path.home())
+
+
+def abrir_app(buscado):
+    for base in (Path.home() / ".local/share/applications", Path("/usr/share/applications")):
+        for ruta in sorted(base.glob("*.desktop")):
             cp = configparser.ConfigParser(interpolation=None, strict=False)
             try:
                 cp.read(ruta, encoding="utf-8")
@@ -26,68 +27,75 @@ def abrir_app(texto):
             except Exception:
                 continue
             nombres = (app.get("Name[es]", ""), app.get("Name", ""))
-            if app.get("NoDisplay") != "true" and any(buscado in n.lower() for n in nombres):
-                subprocess.Popen(["gio", "launch", str(ruta)], start_new_session=True)
+            if app.get("NoDisplay") != "true" and any(buscado.lower() in n.lower() for n in nombres):
+                lanzar("gio", "launch", str(ruta))
                 return f"Abriendo {nombres[0] or nombres[1]}."
     return None
 
 
-def activo():
+def buscar_archivos(nombre):
+    hallados = []
+    for raiz, dirs, archivos in os.walk(Path.home()):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "modelos"]
+        hallados += [os.path.join(raiz, a) for a in archivos if nombre.lower() in a.lower()]
+        if len(hallados) >= 8:
+            break
+    return "\n".join(hallados[:8]) or "No encontré archivos con ese nombre."
+
+
+def clima(ciudad):
+    url = f"https://wttr.in/{urllib.parse.quote(ciudad)}?format=3&lang=es"
+    pedido = urllib.request.Request(url, headers={"User-Agent": "curl/8"})
+    with urllib.request.urlopen(pedido, timeout=10) as r:
+        return r.read().decode().strip()
+
+
+def musica(que, donde):
+    if donde == "spotify":
+        lanzar("xdg-open", "spotify:search:" + urllib.parse.quote(que))
+        return f"Busqué «{que}» en Spotify; dale a reproducir."
+    url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(que)
     try:
-        urllib.request.urlopen(URL, timeout=1)
-        return True
+        with urllib.request.urlopen(url, timeout=10) as r:
+            video = re.search(r'"videoId":"([\w-]{11})"', r.read().decode())
+        if video:
+            url = "https://www.youtube.com/watch?v=" + video.group(1)
     except OSError:
-        return False
+        pass
+    lanzar("xdg-open", url)
+    return f"Abriendo «{que}» en YouTube."
 
 
-def enviar(ruta, datos, espera=180):
-    pedido = urllib.request.Request(URL + ruta, json.dumps(datos).encode(),
-                                    {"Content-Type": "application/json"})
-    return urllib.request.urlopen(pedido, timeout=espera)
+def crear_documento(nombre):
+    ruta = carpeta("DOCUMENTS") / (nombre.replace("/", "-") + ".txt")
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.touch()
+    lanzar("xdg-open", str(ruta))
+    return f"Documento listo: {ruta}"
 
 
-def asegurar_modelo():
-    try:
-        enviar("/api/show", {"model": MODELO}).close()
-    except urllib.error.HTTPError as e:
-        if e.code != 404:
-            raise
-        with enviar("/api/pull", {"model": MODELO}, 600) as r:
-            for linea in r:
-                error = json.loads(linea).get("error")
-                if error:
-                    raise RuntimeError(error)
-
-
-def preguntar(texto=None):
-    servidor = None
-    try:
-        if not activo():
-            servidor = subprocess.Popen(["ollama", "serve"], start_new_session=True,
-                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            for _ in range(50):
-                if activo():
-                    break
-                time.sleep(0.2)
-        datos = {"model": MODELO, "system": SISTEMA, "prompt": texto,
-                 "stream": False, "think": False, "keep_alive": 0}
-        asegurar_modelo()
-        if texto is None:
-            return "Modelo listo."
-        with enviar("/api/generate", datos) as r:
-            return json.load(r)["response"].strip()
-    finally:
-        if servidor:
-            os.killpg(servidor.pid, signal.SIGTERM)
-            servidor.wait()
+def responder(texto):
+    t = texto.strip().rstrip(".?!").lstrip("¿¡")
+    if m := re.match(r"(?:abre|abrir)\s+(.+)", t, re.I):
+        return abrir_app(m[1]) or "No encontré esa aplicación."
+    if m := re.search(r"\b(?:clima|tiempo)\b(?:\s+(?:en|de)\s+(.+))?", t, re.I):
+        return clima(m[1] or "")
+    if m := re.match(r"(?:pon|ponme|reproduce)\s+(.+?)(?:\s+en\s+(spotify|youtube))?$", t, re.I):
+        return musica(m[1], (m[2] or "youtube").lower())
+    if m := re.match(r"(?:crea|crear|haz)\s+(?:un\s+)?documento\s+(.+)", t, re.I):
+        return crear_documento(m[1])
+    if m := re.match(r"(?:busca|buscar)\s+(?:(?:el\s+)?archivo\s+)?(.+)", t, re.I):
+        return buscar_archivos(m[1])
+    if re.search(r"\b(hora|fecha|día)\b", t, re.I):
+        return datetime.datetime.now().strftime("%d/%m/%Y, %H:%M")
+    return abrir_app(t) or AYUDA
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     consulta = " ".join(sys.argv[1:]).strip()
     if not consulta:
-        sys.exit("Escribe una pregunta.")
+        sys.exit(AYUDA)
     try:
-        print(preguntar() if consulta == "--preparar" else abrir_app(consulta) or preguntar(consulta))
+        print(responder(consulta))
     except Exception as e:
-        sys.exit(f"Valty no pudo responder: {e}")
+        sys.exit(f"Valty no pudo hacerlo: {e}")
