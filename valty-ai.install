@@ -1,7 +1,0 @@
-post_install() {
-  if [ -n "$SUDO_USER" ] && [ "$SUDO_USER" != root ]; then
-    echo "Valty: descargando el modelo (varios GB)..."
-    runuser -l "$SUDO_USER" -c "python3 /usr/lib/valty-ai/valty-assistant.py --preparar" \
-      || echo "Valty: se reintentará al iniciar sesión."
-  fi
-}
